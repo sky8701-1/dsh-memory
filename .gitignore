@@ -1,0 +1,27 @@
+# Local dependencies and build products
+node_modules/
+coverage/
+*.tgz
+*.log
+
+# DSH profiles, credentials and personal memory
+.dsh/
+deepmemory-qq/
+.env
+.env.*
+.credentials.yaml
+config.json
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.jsonl
+backups/
+
+# Editors and OS metadata
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
