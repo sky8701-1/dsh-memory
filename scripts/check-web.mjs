@@ -1,7 +1,7 @@
 // Optional browser smoke test. Only operates on a fresh temporary profile.
 import {createRequire} from 'node:module'
 import {spawn,spawnSync} from 'node:child_process'
-import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs'
+import {existsSync,mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {fileURLToPath} from 'node:url'
 import {join,resolve} from 'node:path'
@@ -25,11 +25,45 @@ const shot=async name=>{if(dest) await page.screenshot({path:join(dest,name+'.pn
 try{
   const install=spawnSync(process.execPath,[bin,'plugin','--profile','web','add','--offline','link:'+resolve(repo)],{...args,encoding:'utf8',timeout:60000})
   if(install.status!==0) throw Error('Offline link failed: '+install.stderr.slice(-350))
+  // Isolated bridge fixture. Exercise the real Cordis event and owner route
+  // without exposing an HTTP session-creation endpoint in the product.
+  const fixture=join(home,'test-bridge')
+  mkdirSync(fixture)
+  writeFileSync(join(fixture,'package.json'),JSON.stringify({name:'dsh-memory-test-bridge',version:'1.0.0',
+    type:'module',main:'./index.js',dsh:{bundle:{patch:'./cordis.patch.yml'}}}))
+  writeFileSync(join(fixture,'cordis.patch.yml'),'- insert:\n    - id: memory-test-bridge\n      name: dsh-memory-test-bridge\n')
+  writeFileSync(join(fixture,'index.js'),`
+    import {existsSync,writeFileSync} from 'node:fs'
+    import {join} from 'node:path'
+    export const inject=['sessions']
+    export function apply(ctx){
+      const marker=name=>join(process.env.DSH_HOME,name)
+      ctx.effect(()=>{
+        const timer=setInterval(async()=>{
+          if(!existsSync(marker('send-test'))) return
+          const ticket={channel:'qq',chatId:'private:123456',kind:'private',senderId:'123456'}
+          ctx.emit('deepmemory/route',ticket)
+          if(!ticket.open) return
+          clearInterval(timer)
+          const session=ctx.sessions.create('onebot-private-123456-webtest',{meta:{cwd:ticket.cwd}})
+          const agent={session,id:session.id,status:'idle',ctx}
+          await ticket.open(agent,()=>false,()=>{throw Error('unexpected switch')})
+          writeFileSync(marker('test-ready'),'ok')
+        },200)
+        return ()=>clearInterval(timer)
+      })
+    }
+  `)
+  const attach=spawnSync(process.execPath,[bin,'plugin','--profile','web','add','--offline','link:'+fixture],{...args,encoding:'utf8',timeout:60000})
+  if(attach.status!==0) throw Error('Test bridge link failed: '+attach.stderr.slice(-350))
   mkdirSync(dir,{recursive:true})
   writeFileSync(join(dir,'config.json'),JSON.stringify({ownerQQ:'123456',ownerFeishuChats:['oc_example'],ownerFeishuOpenId:'ou_example'}))
   const store=new MemoryStore(join(dir,'memory.db'))
   const memory=new Archive(store,'123456')
   const today=localDate(Date.now(),memory.zone)
+  store.setMeta('contextUsage',JSON.stringify(Array.from({length:14},(_,i)=>({
+    day:shift(today,i-13),input:1250+(i*739)%2100,cache:500+(i*451)%900,output:400+(i*89)%400,requests:i+3
+  }))))
   const topics=[['常用饮品','喜欢茉莉花茶，下午会换成温水'],['周末计划','周六去公园散步，顺路借两本书'],['阅读习惯','喜欢在睡前读纸质书'],['学习目标','每周练习三次吉他']]
   for(let n=13;n>=0;n--){
     const day=shift(today,-n)
@@ -88,6 +122,37 @@ try{
   await see('已启用')
   await page.mouse.move(0,0)
   await shot('overview')
+  await click('上下文管理')
+  await see('近 14 天 Token 用量')
+  await see('等待接入')
+  await page.mouse.move(0,0)
+  await shot('context')
+  writeFileSync(join(home,'send-test'),'ok')
+  for(let i=0;i<50&&!existsSync(join(home,'test-ready'));i++) await new Promise(done=>setTimeout(done,200))
+  assert.ok(existsSync(join(home,'test-ready')),'bridge fixture received no ticket')
+  await click('刷新')
+  await see('桥接已接入')
+  await see('已隔离')
+  await click('安排轮换')
+  await click('确认轮换')
+  await see('已安排轮换')
+  await click('取消轮换')
+  await see('已取消手动轮换')
+  assert.equal(await root.getByLabel('历史 Token 阈值').inputValue(),'6000')
+  await root.getByLabel('空闲分钟数').fill('75')
+  await root.getByLabel('单次检索').fill('0')
+  await root.getByLabel('跨日且日报完成后轮换').uncheck()
+  await root.locator('summary',{hasText:'分平台行为设定'}).click()
+  await root.getByLabel('QQ 私聊设定').fill('请用简短中文回答')
+  await click('保存上下文策略')
+  await see('上下文策略已保存')
+  await click('总览')
+  await click('上下文管理')
+  assert.equal(await root.getByLabel('空闲分钟数').inputValue(),'75')
+  assert.equal(await root.getByLabel('单次检索').inputValue(),'0')
+  assert.equal(await root.getByLabel('跨日且日报完成后轮换').isChecked(),false)
+  assert.equal(await root.getByLabel('QQ 私聊设定').inputValue(),'请用简短中文回答')
+  await click('总览')
   await root.locator('button.col').nth(12).click()
   await see(shift(today,-1))
   await see(topics[1][1])
@@ -153,6 +218,10 @@ try{
   await see(today)
   await root.locator('.week').waitFor()
   await shot('compact-calendar')
+  assert.equal(await root.evaluate(node=>node.scrollWidth>node.clientWidth+1),false)
+  await click('上下文管理')
+  await see('会话轮换')
+  await shot('compact-context')
   assert.equal(await root.evaluate(node=>node.scrollWidth>node.clientWidth+1),false)
   assert.equal(errors.length,0)
   console.log('PASS: DSH browser')

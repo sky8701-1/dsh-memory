@@ -64,7 +64,9 @@ test('CLI status reports integration readiness without personal identifiers or r
 // Run both agent delivery paths after adaptation. The stand-in for the DSH
 // message factory keeps its structured input, as createUserMessage does.
 const bridgeFixture=`const createUserMessage=payload=>payload
+async function resolveAgent(){return {ok:false}}
 export async function agentReply(ctx, service, config, shared, msg, text) {
+    const resolved = await resolveAgent(ctx, config, shared, msg.chatId);
     const message = createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } });
     return message
 }
@@ -95,7 +97,7 @@ test('Feishu adapter creates a separate package with only identity metadata on b
   const {agentReply,trySteerRunning}=await import(pathToFileURL(join(output,'lib','inbound.js')))
   const id={chatId:'oc_owner',chatType:'p2p',senderId:'ou_owner',messageId:'om_1'}
   const msg={...id,rawContentType:'text',raw:{secret:'not for DSH'}}
-  const m=await agentReply(null,null,null,null,msg,'test')
+  const m=await agentReply({emit(){}},null,{}, {stateByChat:new Map()},msg,'test')
   assert.deepEqual(m.source,{kind:'user',feishu:id})
   let steer
   await trySteerRunning({steer:x=>{steer=x}},null,null,null,msg,'test')

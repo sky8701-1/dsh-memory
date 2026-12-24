@@ -46,6 +46,8 @@ QQ 和飞书使用平台消息标识去重，QQ 缺少编号时允许重复文�
 | `qq_memory_recall` 或 `node cli.mjs search` | 两端关键词匹配，最多 8 条 | 最多 15 条事实和 5 份报告，每份最多 900 字 |
 | `node cli.mjs recent` | 查看两端有效片段，可加关键词 | 仅列近期片段 |
 
+表中数字为候选上限。私聊提示词和检索工具返回结果还会按[上下文预算](context.md#默认策略和预算)筛选。上一会话的交接资料独立于跨平台实时列表。当前 DSH 原生会话仍可能带有旧消息，完整日报提交后需等[桥接轮换](context.md#什么时候切换)才进入新会话。
+
 片段有效期最长 48 小时。完整日报提交后，当天索引立即清除。提交失败则一并回滚。关闭 `realtime` 会暂停实时写入和读取，既有归档仍可查询。关闭期间的消息不会在重新开启时补入索引。
 
 ## 周期整理
@@ -77,6 +79,7 @@ QQ 和飞书使用平台消息标识去重，QQ 缺少编号时允许重复文�
 | 当前值及以前的依据 | `facts`、`revisions` | `facts.scope` 对应 `revisions.subject`。`subject_label` 保留当时的标题，`source_id` 只绑定唯一原话 |
 | 删除后为何不再提取 | `memory_blocks` | 记录来源或规范化主题的摘要，以及主题生效截止日期 |
 | 账号、版本与最近运行信息 | `meta` | `identity`、`schemaVersion`、`scheduleConfirmed`、`lastCommit`、`lastRecovery` |
+| 会话与用量 | `meta` | `context:` 前缀的键记录当前会话和交接引用，`contextUsage` 保存近 14 天用量统计 |
 | 搜索索引如何恢复 | `facts_fts`、`episodes_fts`、`diary_fts`、`vec` | 恢复时重建全文索引。`vec` 为底层向量存储，当前跨平台召回使用关键词匹配 |
 
 [数据库快照](../lib/snapshots.js) 包含明文原话和历史。远程模型也可能看到注入与整理材料。限制服务账号、管理入口和备份的访问权限，避免把私人会话绑定到公共频道。

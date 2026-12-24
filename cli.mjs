@@ -3,7 +3,7 @@ import {join} from 'node:path'
 import {directory,configAt} from './lib/host.js'
 import {MemoryStore} from './lib/store.js'
 import {Archive} from './lib/periods.js'
-import {adaptFeishu} from './lib/feishu-adapter.js'
+import {adaptFeishu,adaptQQ} from './lib/feishu-adapter.js'
 const [cmd,arg,chatId,sender,...rest]=process.argv.slice(2)
 const dir=directory()
 if(cmd==='init'){
@@ -15,6 +15,8 @@ if(cmd==='init'){
   const config={ownerQQ:arg,ownerFeishuChats:chatId?[chatId]:[],ownerFeishuOpenId:sender||'',realtime:true,recordGroups:true,zone:'Asia/Shanghai',time:'02:00'}
   writeFileSync(join(dir,'config.json'),JSON.stringify(config,null,2)+'\n',{flag:'wx',mode:0o600})
   console.log('配置已创建',dir)
+}else if(cmd==='adapt-qq'){
+  console.log('已生成 QQ 桥接插件副本',adaptQQ(arg,chatId))
 }else if(cmd==='adapt-feishu'){
   console.log('已生成飞书桥接插件副本',adaptFeishu(arg,chatId))
 }else if(['status','facts','reports','history','search','recent'].includes(cmd)){
@@ -47,6 +49,6 @@ if(cmd==='init'){
     if(cmd==='recent')console.log(JSON.stringify(a.recent(arg),null,2))
   }finally{s.close()}
 }else{
-  console.log('node cli.mjs init <本人QQ号> [飞书私聊ID 本人OpenID] | adapt-feishu <原目录> <新目录> | status | recent [关键词] | facts | reports [day/week/month/日期前缀] | history | search <关键词>')
+  console.log('node cli.mjs init <本人QQ号> [飞书私聊ID 本人OpenID] | adapt-qq / adapt-feishu <原目录> <新目录> | status | recent [关键词] | facts | reports [day/week/month/日期前缀] | history | search <关键词>')
   if(cmd && cmd!=='--help') process.exitCode=1
 }

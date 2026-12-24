@@ -46,6 +46,46 @@ async function fixture(t){
   }
   return {dir,config,api,request,memory,task,calls,events,ctx,route}
 }
+test('context controls enforce identity, version, route ownership and availability of host services',async t=>{
+  const {ctx,api,events,config,memory}=await fixture(t)
+  const first=await api('context')
+  assert.equal(first.policy.historyTokens,6000)
+  assert.deepEqual(first.sessions,[])
+  await api('configureContext',{version:first.version,policy:{historyTokens:-9}},400)
+  await api('configureContext',{version:first.version,policy:{...first.policy,idleMinutes:20,recallTokens:0}})
+  await api('configureContext',{version:first.version,policy:first.policy},409)
+  const saved=JSON.parse(readFileSync(config,'utf8'))
+  assert.equal(saved.context.recallTokens,0)
+  assert.equal(saved.futureOption,7)
+  const session={id:qq,header:{cwd:'/old'},deriveMessages:()=>[]}
+  const agent={session,id:qq,status:'idle'}
+  const payload={source:{kind:'plugin:dsh-onebot'},content:[{type:'text',text:'[12:00] <user_message qq="123456" nickname="User" mid="50">\n今天去散步\n</user_message>'}]}
+  events['agent/inbox/claimed']({agent,message:payload})
+  events['session/event'](session,{type:'user/message',data:payload})
+  await api('rotate',{id:qq,queued:true},409)
+  const ticket={channel:'qq',senderId:'123456',kind:'private',chatId:'private:123456'}
+  events['deepmemory/route'](ticket)
+  await ticket.open(agent,()=>false,()=>assert.fail('no rule is due'))
+  memory.store.saveFact({subject:'户外',scope:'户外',text:'喜欢徒步'})
+  ctx.section.text({agent})
+  events['session/event'](session,{type:'assistant/message',data:{usage:{inputTokens:34,cacheReadTokens:41,outputTokens:3}}})
+  events['session/event'](session,{type:'assistant/attempt',data:{stream:[{type:'chunk',chunk:{type:'usage',usage:{inputTokens:2,outputTokens:1}}}]}})
+  const view=await api('context')
+  assert.equal(view.sessions[0].managed,true)
+  assert.equal(view.sessions[0].isolated,false)
+  assert.deepEqual(view.sessions[0].injected.entries[0].topics,['户外'])
+  assert.equal(view.trend.length,14)
+  assert.deepEqual(view.trend.at(-1),{day:today,input:36,output:4,cache:41,requests:2})
+  assert.doesNotMatch(JSON.stringify(view),/今天去散步|喜欢徒步/)
+  await api('rotate',{id:qq,queued:true})
+  assert.equal((await api('context')).sessions[0].due,'manual')
+  await api('rotate',{id:qq,queued:false})
+  await api('compact',{id:qq},409)
+  ctx.get=name=>name==='compaction'?{compactNow:async()=>({shadowedTokenCount:125})}:null
+  assert.equal((await api('compact',{id:qq})).tokens,125)
+  events['session/event'](session,{type:'session/closed'})
+  await api('rotate',{id:qq,queued:true},409)
+})
 function collect(a){
   const id=a.append(qq,'user','常喝茉莉花茶','private:123456:1',null,dayMs(yesterday),'qq')
   a.append(qq,'assistant','收到',null,id,dayMs(yesterday)+1)
