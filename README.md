@@ -1,34 +1,44 @@
-# dsh-memory
+# dsh-memory · v0.3.0
 
-为 **DeepSeek Harness（DSH）** 提供个人 QQ 对话记忆。插件从现有的 `dsh-onebot-qq` 会话中提取你与机器人的互动，生成中文日报、周报和月报，并用有原话依据的事实更新长期记忆库。
+为 DeepSeek Harness（DSH）提供 QQ 与飞书共享的个人记忆。你在飞书私聊里说“周末想学吉他”，等消息被采集后，下一轮 QQ 私聊就能用到这条信息。日、周、月总结按计划运行，长期事实保留原话和修订历史。
 
-适合已经通过 NapCat / OneBot 11 接通 QQ 的 DSH 服务器。插件不另开 QQ 连接，也无需改动现有 QQ 插件。
+**[部署与升级](docs/deployment.md) · [发给服务器 DSH 的提示词](docs/deploy-prompt.md) · [开发与测试](docs/development.md) · [版本记录](CHANGELOG.md)**
 
-**[部署与验收](docs/deployment.md) · [发给服务器 DSH 的部署提示词](docs/deploy-prompt.md) · [源码与测试](docs/development.md)**
+> **从 0.2.0 升级**　原 QQ 配置和数据库可以沿用。飞书需要同时配置私聊 ID、本人 Open ID，并让桥接插件传递身份信息。只有旧白名单时，飞书记忆的采集、注入和检索都会关闭。请先看[飞书适配步骤](docs/deployment.md#飞书适配)。
 
-## 能记住什么
+## 两种记忆何时可用
 
-| 场景 | 处理方式 |
-| --- | --- |
-| 你私聊机器人 | 保存本人消息和关联的模型回复。私聊可检索长期事实和历史总结。 |
-| 你在群里和机器人互动 | 只采集由 QQ 插件交给 DSH、且外层发送者为指定 QQ 号的消息。 |
-| 群友单独发言 | 跳过其消息，结束当前会话中上一条输入与后续回复的关联。 |
-| 你更新了偏好 | 模型提取同一主题的新事实后，插件更新当前值并保留旧版本和原话。 |
-| 在群里询问私人记忆 | 本插件不向群聊注入个人事实，检索工具也拒绝群聊请求。 |
+| 内容 | 来源与生效时间 | 使用方式 |
+| --- | --- | --- |
+| 近期私聊 | 通过校验的本人私聊文字，写入后立即可查 | 另一平台私聊自动带入最近 8 条，每条最多 240 个字符。可按关键词查询两端片段 |
+| 长期事实 | 模型整理后，插件核验日期和本人原话 | 两端私聊自动带入最近更新的 8 条。相同主题保留修订历史 |
+| 日报 | 每天整理前一自然日的已收录内容 | 关键词检索或 CLI 查看 |
+| 周报、月报 | 周一整理上周日报，每月 1 日整理上月日报 | 月报直接使用自然月内的日报，避免跨月污染 |
 
-例如，你先说“我平时喝咖啡”，几天后又说“我开始戒咖啡了”。如果模型将两条信息归到同一个主题，`facts` 就会显示新的偏好，`history` 里仍能查到变更依据。
+近期私聊默认开启。当天的完整日报提交后，对应片段退出实时列表，未完成整理时最多显示 48 小时。近期片段不会直接改写长期事实。跨平台共享不需要额外的模型调用，也不会把消息主动转发给另一端。
+
+## 会话范围
+
+| 场景 | 写入 | 读取 |
+| --- | --- | --- |
+| 本人 QQ 私聊 | 本人消息和关联的模型回复 | 近期私聊、长期事实及总结 |
+| 本人飞书私聊 | 白名单、发送者、单聊类型和消息 ID 全部通过校验后采集 | 同上 |
+| QQ 群聊 | 仅采集 QQ 桥接插件交给 DSH 的本人互动，参与周期总结 | 禁止注入和检索 |
+| 飞书群聊、其他账号、Web 输入、子会话 | 跳过 | 禁止注入和检索 |
+
+群聊发言和模型回复不会进入实时列表。私聊中的命令、命中常见凭据规则的文字也会跳过实时共享。敏感信息识别有局限，原始对话仍可能包含明文，请勿发送密钥或验证码。
 
 ## 快速安装
 
-以下命令适用于 Linux / Bash，假设现有 DSH 使用 `web` profile。请用运行 DSH 的系统账号执行，并确认终端与服务使用同一 `DSH_HOME`。需要 Git、Node.js **22.19 或以上**（建议 24，含 `node:sqlite` 和 FTS5）、DSH 可用的默认模型与定时任务服务。
+以下示例适用于已有 NapCat / OneBot 11 和 `dsh-onebot-qq` 的 Linux 服务器。使用 DSH 服务账号和实际 profile，确保终端、服务的 `DSH_HOME` 一致。需要 Node.js ≥ 22.19（建议 24，含 SQLite 和 FTS5）、可用的 DSH 模型和定时任务服务。
 
 ```bash
 git clone https://github.com/sky8701-1/dsh-memory.git
 cd dsh-memory
-node --test test/*.mjs
+npm test
 ```
 
-测试通过后，填写**你自己的 QQ 号**，机器人账号不适用于此项。已有配置可跳过初始化。
+首次安装可先启用 QQ。已有配置时跳过 `init`，已链接的仓库无需重复添加。
 
 ```bash
 read -r -p '本人 QQ 号：' OWNER_QQ
@@ -37,44 +47,28 @@ dsh plugin --profile web add "link:$PWD"
 dsh --profile web --dump-config | grep deepmemory-qq
 ```
 
-使用原有方式重启 DSH 服务，保留上面的仓库目录供 `link:` 加载。不要再启动第二个连接同一 NapCat 的实例。回到仓库目录检查状态。
+需要飞书时按[部署指南](docs/deployment.md#飞书适配)配置桥接和身份。沿用原有方式重启服务，保留链接目录。不要启动第二个 QQ 或飞书实例。执行 `node cli.mjs status` 检查本次启动的调度确认时间和消息计数。
+
+## 在服务器本地查看
 
 ```bash
-node cli.mjs status
+node cli.mjs status           # 配置状态、调度、角色计数、已验证飞书输入数
+node cli.mjs recent           # 尚未整理的近期私聊片段，可追加关键词
+node cli.mjs search 吉他       # 同时查近期片段、长期事实和总结
+node cli.mjs facts            # 当前长期事实
+node cli.mjs history          # 修订记录及引用
+node cli.mjs reports day      # day、week、month 或报告起始日期前缀
 ```
 
-确认 `scheduleStatus` 为 `active`、`scheduleConfirmed` 为本次启动后的确认时间。向机器人发一条私聊并等它回复，重新检查 `byRole` 中的消息计数。**当天没有日报是正常现象**，插件只整理已结束的周期。
-
-## 总结如何生成
-
-默认按 `Asia/Shanghai` 时区在每天 **02:00** 运行一个 DSH 定时任务，统一处理所有到期的周期。
-
-| 产物 | 何时生成 | 素材 |
-| --- | --- | --- |
-| 日报 | 次日 | 前一自然日收录的 QQ 对话 |
-| 周报 | 每周一 | 上周一至周日的日报 |
-| 月报 | 每月 1 日 | 上一自然月的日报，避免跨月周报混入其他月份 |
-| 总体记忆库 | 每批摘要提交时 | 模型提取且通过本人原话校验的事实 |
-
-没有对话的周期不会生成空报告。长对话分批汇总，已提交的批次可以复用。模型会在本人私聊中收到最近更新的最多 8 条事实，也可以通过 `qq_memory_recall` 按关键词查询。插件不会主动向 QQ 发送报告。
-
-## 查看记忆
-
-```bash
-node cli.mjs status          # 计数、调度状态和当前待办
-node cli.mjs reports day     # 日报，也可传 week 或 month
-node cli.mjs reports 2026-12 # 按报告起始日期前缀筛选
-node cli.mjs facts           # 当前长期事实
-node cli.mjs history         # 事实修订记录与引用
-node cli.mjs search 饮品      # 关键词查询
-```
+模型可在获准的私聊回合使用 `qq_memory_recall`。默认每天北京时间 02:00 统一处理到期周期，长对话分批，重启后检查遗漏。没有对话时不生成空报告。
 
 ## 数据与限制
 
-- 默认数据目录为 `~/.dsh/deepmemory-qq/`，设置了 `DSH_HOME` 时使用其下的 `deepmemory-qq/`。本分支使用独立 SQLite 库和 CLI，未包含上游网页侧栏及向量模型。安装前的对话不会自动导入。
-- 原始对话、引用和整理会话可能含有明文。使用远程模型时，DSH 会把整理素材发送给模型提供方。请限制服务器文件、终端和会话管理权限，避免通过其他工具绕过本插件的访问限制。
-- 回复来自 DSH 的模型消息事件，无法据此确认 NapCat 已送达。多人插话、复杂引用、合并转发和媒体消息可能漏记或误配。原话校验能检查引用是否存在，提取含义和主题归类仍取决于模型。
+- 数据默认位于 `~/.dsh/deepmemory-qq/`。设置 `DSH_HOME` 后使用该目录下的 `deepmemory-qq/`。旧版原话不会自动加入实时列表，已有事实和报告继续保留。安装前的外部聊天记录不会自动导入。
+- 插件使用同一份 SQLite 数据库。双端必须连接同一 DSH 记忆实例。此版本提供关键词检索和 CLI，不含管理页面或向量检索。
+- 模型可能看到明文历史资料。使用远程模型时，注入和整理素材会发给该提供方。限制对服务器、会话历史、备份及其他工具的访问。不要把私人会话绑定到公共频道。
+- 模型生成回复不代表平台已送达。多人插话、复杂引用和媒体内容仍可能漏记或误配。事实的含义和主题归并取决于模型。
 
 ## 上游与许可
 
-基于 [emo-bird/dsh-deepmemory 的 e57a0d9 版本](https://github.com/emo-bird/dsh-deepmemory/tree/e57a0d9b86a06de7fffe8c955a0622aa93f54e0b) 开发，复用了存储、工具定义和定时调度代码。QQ 通道由 [mario841859784/dsh-onebot](https://github.com/mario841859784/dsh-onebot) 独立提供。保留上游 [MIT 许可证](LICENSE)。
+基于 [emo-bird/dsh-deepmemory](https://github.com/emo-bird/dsh-deepmemory/tree/e57a0d9b86a06de7fffe8c955a0622aa93f54e0b) 开发，保留 [MIT 许可证](LICENSE)。QQ 通道由 [dsh-onebot-qq](https://github.com/mario841859784/dsh-onebot) 提供。飞书适配针对 [@zyfgood/dsh-feishu-bot](https://github.com/zyfgood/dsh-feishu-bot) 0.9.0，生成的本地副本保留上游许可证。

@@ -1,13 +1,13 @@
 {
   "name":"dsh-deepmemory-qq",
-  "version":"0.2.0",
+  "version":"0.3.0",
   "private":true,
-  "description":"QQ private memory and scheduled daily, weekly and monthly summaries for DSH, based on emo-bird/dsh-deepmemory",
+  "description":"Shared QQ and Feishu private memory with real-time recall and scheduled daily, weekly and monthly summaries for DSH",
   "license":"MIT",
   "type":"module",
   "main":"./lib/host.js",
   "exports":{".":"./lib/host.js","./package.json":"./package.json"},
   "engines":{"node":">=22.19.0"},
-  "scripts":{"test":"node --test test/qq.test.mjs test/store.test.mjs test/toolkit.test.mjs"},
+  "scripts":{"test":"node --test test/cli.test.mjs test/qq.test.mjs test/store.test.mjs test/toolkit.test.mjs"},
   "dsh":{"bundle":{"patch":"./cordis.patch.yml"}}
 }

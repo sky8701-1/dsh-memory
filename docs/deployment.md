@@ -1,75 +1,94 @@
-# 服务器部署与验收
+# 服务器部署、升级与验收
 
-本指南使用 Linux / Bash。部署前请先确认运行环境，再按 [README 快速安装](../README.md#快速安装) 执行命令。若希望让服务器上的 DSH 代为操作，可直接复制[部署提示词](deploy-prompt.md)。
+以下命令使用 Linux / Bash，以 `web` 为示例 profile。请用运行 DSH 的系统账号执行。容器里的链接路径和数据目录都要持久化。首次安装可从 [README](../README.md#快速安装) 开始，升级已有实例请先完成下面的检查。
 
-## 1. 确认服务环境
+## 升级前检查
 
-| 检查项 | 要求 |
-| --- | --- |
-| 运行身份 | 使用 DSH 服务账号，确认服务的配置目录、profile 和终端一致。容器环境需要把插件目录和数据目录都挂载到持久卷。 |
-| Node.js | `node -v` 至少为 22.19，建议 24。运行测试可检查是否具备 SQLite 和 FTS5。 |
-| DSH | 需要默认模型、`tools`、`systemPrompt`、`agentPresets`、`schedule` 和 `sessionController`。 |
-| QQ 通道 | 现有 `dsh-onebot-qq` 能收发消息。已核对 0.12.1 的 `tag` 和 `plain` 消息格式。 |
-| 数据与权限 | 后台任务会使用现有模型额度。请确认当前模型可以处理个人聊天素材，限制对 DSH 历史、数据库和备份的访问。 |
+1. 确认运行账号、`DSH_HOME`、profile、服务重启方式、记忆插件实际链接目录和两个桥接插件的包名、版本、安装来源。记录 `git rev-parse HEAD` 和 `git status --short`。保留未提交的服务器改动，不要用强制重置覆盖。
+2. 备份 profile、桥接包及配置，确保能恢复原安装来源。停写后复制整个 `deepmemory-qq/`，包括存在的 `memory.db-wal` 和 `memory.db-shm`。限制备份访问权限。
+3. 在干净的原仓库执行 `git pull --ff-only`。检查 `package.json` 版本为 `0.3.0`，执行 `npm test`。如果上游有更新，确认要部署的具体提交。已使用 `link:` 的安装保留原路径。
+4. 确认 Node.js ≥ 22.19、SQLite、FTS5、默认模型、`tools`、`systemPrompt`、`agentPresets`、`schedule` 和 `sessionController` 可用。可选的[离线集成检查](development.md#运行测试)会验证当前 DSH 的输入事件、提示词和工具。
+5. 保留原 `ownerQQ` 和时区。0.3.0 首次打开数据库时会增加实时索引，已有原话、事实、报告及历史不会被重新分类。若怀疑旧白名单配错过，先检查旧数据。升级不会自动清除旧版本采集的内容。
 
-先记录原服务的启动方式和运行状态，备份 profile 配置。若已有记忆插件，检查它是否也采集同一批消息、是否向群聊开放检索。此项目无需先安装上游插件。
+## 配置
 
-## 2. 配置与安装
-
-仓库名为 `dsh-memory`，安装到 DSH 的包名为 `dsh-deepmemory-qq`，加载条目为 `deepmemory-qq`。三处名称用途不同。
-
-执行 `node cli.mjs init 本人QQ号` 后，CLI 会创建 `${DSH_HOME:-$HOME/.dsh}/deepmemory-qq/config.json`。下面的号码仅作示例。
+默认文件为 `${DSH_HOME:-$HOME/.dsh}/deepmemory-qq/config.json`。首次安装仅 QQ 时用 `node cli.mjs init 本人QQ号`。两个平台一起初始化可用 `node cli.mjs init 本人QQ号 飞书私聊ID 本人OpenID`。初始化拒绝覆盖已有文件。升级时直接在原文件补充字段。
 
 ```json
 {
   "ownerQQ": "123456",
+  "ownerFeishuChats": ["oc_example"],
+  "ownerFeishuOpenId": "ou_example",
+  "realtime": true,
   "zone": "Asia/Shanghai",
   "time": "02:00"
 }
 ```
 
-| 设置 | 用途 |
+| 配置 | 说明 |
 | --- | --- |
-| `ownerQQ` | 需要记录的个人账号，5 至 20 位数字。环境变量 `DSH_MEMORY_OWNER_QQ` 优先，使用时需确保 CLI 和服务环境一致。 |
-| `zone` | 划分自然日、周、月和调度使用的时区。按插件收到消息的时间归档。 |
-| `time` | 每天启动任务的时间，使用 24 小时制 `HH:mm`。修改后重启原服务。 |
+| `ownerQQ` | 本人 QQ 号，5 至 20 位数字。`DSH_MEMORY_OWNER_QQ` 优先。数据库绑定 QQ 号和时区，两者改变需另建库 |
+| `ownerFeishuChats` | 本人与飞书机器人的单聊 `chat_id` 数组，空数组关闭飞书。勿填写群 ID、完整 DSH 会话 ID 或用户 ID |
+| `ownerFeishuOpenId` | 本人在该飞书应用下的 `open_id`，以 `ou_` 开头。所有列出的私聊均须匹配此账号 |
+| `realtime` | 布尔值，省略默认开启。`false` 停止新增和读取实时片段，保留原始采集、周期总结、已归档事实及报告 |
+| `zone`、`time` | 默认北京时间每天 02:00，使用 `HH:mm`。按插件收到消息的时间归档 |
 
-初始化不会覆盖已有配置。数据库首次打开时会绑定账号和时区。切换账号或时区前先备份，再为新配置使用独立数据库，避免混用个人记录。若已经安装过同名包，先检查它链接到哪个目录，避免重复添加。
+配置变更后重启原服务。事先确认 Open ID 来自当前应用的可信私聊事件，可对照[飞书接收消息事件](https://open.feishu.cn/document/server-docs/im-v1/message/events/receive)中的 `sender.sender_id.open_id`、`message.chat_id` 和 `message.chat_type`。不要从用户昵称、聊天正文或群聊推测身份。不要把真实配置提交到 Git。
 
-执行 README 中的 `link:` 安装后，仓库目录必须保持原路径且服务账号可读。若服务运行在容器中，安装命令需要使用容器内路径。不要把机器人令牌或模型密钥写进本仓库。
+## 飞书适配
 
-## 3. 实际验收
+**仅使用 QQ 可跳过本节。** 老版本只有 `ownerFeishuChats` 时，新版会关闭飞书记忆，QQ 不受影响。核对已安装的桥接插件，名称相似的插件实现可能不同。
 
-在仓库根目录执行以下检查。只对外分享脱敏后的状态，不要公开聊天原文、账号、令牌或完整日志。
+- 需要独立会话的 `agent` 模式，使用 `feishu-oc_…-后缀`。请关闭跨用户共用的固定 `agentId`，不要通过 `/attach` 复用私人或管理会话。建议在飞书桥接层也限制为本人单聊，并限制群聊和接管命令。
+- 若桥接已传递[所需结构](development.md#飞书消息约定)，无需适配。只转发正文、缺少消息 ID 或其他身份字段时，新版拒绝读写飞书记忆。
+- 已核对 [@zyfgood/dsh-feishu-bot 0.9.0](https://www.npmjs.com/package/@zyfgood/dsh-feishu-bot/v/0.9.0) 的发布包。它在普通消息和执行中插话两个入口使用 `kind: 'user'`，默认未传递完整身份。可用以下命令生成带身份字段的本地包。其他版本及有自定义修改的部署请先核对源码，避免覆盖定制逻辑。
 
-1. **确认服务恢复。** 在 DSH 任务列表中找到“QQ 深度记忆 · 日周月总结”。`node cli.mjs status` 应显示 `scheduleStatus: 'active'`。确认 `scheduleConfirmed` 是近期时间，CLI 以 UTC 显示该时间戳。
-2. **确认私聊双向采集。** 先记录 `byRole`。从本人账号私聊机器人，发送一句无敏感信息的真实偏好，例如“我一般用 Markdown 写笔记”。等 QQ 客户端实际收到回复，再次检查 `user`、`assistant` 计数是否增加。模型可能分多段回复，两个计数不一定相等。
-3. **确认群聊范围。** 在已有授权的测试群里，由本人按现有唤醒规则与机器人互动，核对计数。群友独立发起的回合不应增加本人记录。若没有合适的群聊环境，标明这一项尚未实测。
-4. **确认模型整理。** 等自然日结束并到达任务时间，使用 `node cli.mjs reports day` 检查日报，再用 `node cli.mjs facts` 和 `node cli.mjs history` 检查事实与原话。没有可提取的稳定事实时，日报可以存在而事实数不变。已有到期材料时可在 DSH 中手动运行该任务。手动运行不会提前整理今天。
-5. **确认跨会话读取。** 用本人 QQ 在新私聊会话询问已归档的偏好，检查检索结果是否有依据。群内验证只需确认检索请求被拒绝，避免把真实私人事实发到群里。
-6. **确认周报、月报和补跑。** 分别运行 `node cli.mjs reports week` 和 `node cli.mjs reports month`。首个有数据的自然周、自然月结束前，生产环境没有对应报告属于预期。需要提前验证日期边界时，运行仓库中的隔离测试，不要修改系统时钟或向正式数据库插入虚构记录。
-
-## 4. 常见问题
-
-| 现象 | 排查方法 |
-| --- | --- |
-| 找不到数据库 | 检查服务和终端的账号、`DSH_HOME`、profile、仓库链接及配置。初始化只创建配置，数据库在插件加载时创建。 |
-| `scheduleConfirmed` 为空或过旧 | 核对日志中 `deepmemory-qq` 的启动和调度信息，检查定时任务服务、会话创建服务和预设是否可用。 |
-| 能收发 QQ，但计数不变 | 检查配置的是本人 QQ 号，并核实会话 ID、消息来源与格式。先用普通文本测试，排除命令、合并转发和复杂引用。 |
-| `pending` 为 `null` | 当前没有已结束且待整理的周期。它无法证明消息采集成功，另查 `byRole`。 |
-| `pending` 长时间停留在同一批 | 查看整理会话是否有可用的默认模型、模型余额、工具授权或引用校验错误。专用会话需要 `qq_memory_next` 和 `qq_memory_commit`。 |
-| 需要暂停 | 在 DSH 中暂停任务。直接删除后，插件在后续检查时可能重新创建任务。暂停整理不会停止消息采集。 |
-
-## 5. 更新、备份与回滚
-
-更新前记录 `git rev-parse HEAD`，检查 `git status --short`。有本地修改时先保留修改。工作区干净时可执行 `git pull --ff-only`，重新运行测试，再重启原服务。使用链接安装时，更新会直接改变服务下次加载的代码。
-
-备份数据库时先停止写入，最简单的方法是停 DSH 后复制整个 `deepmemory-qq` 数据目录，包括可能存在的 `memory.db-wal` 和 `memory.db-shm`。限制备份目录的读取权限。恢复前确认账号、时区及版本一致。
-
-首次安装后若需撤回，先暂停任务，然后移除本插件。
+在记忆插件仓库根目录执行。将生成物放在仓库外，保留原始压缩包和新压缩包供安装与回滚。
 
 ```bash
-dsh plugin --profile web remove dsh-deepmemory-qq
+set -eu
+repo="$PWD"
+build="$(mktemp -d "$HOME/feishu-memory.XXXXXXXX")"
+cd "$build"
+npm pack --ignore-scripts @zyfgood/dsh-feishu-bot@0.9.0
+tar -xzf zyfgood-dsh-feishu-bot-0.9.0.tgz
+node "$repo/cli.mjs" adapt-feishu "$build/package" "$build/adapted"
+node --check "$build/adapted/lib/inbound.js"
+(cd "$build/adapted" && npm pack --ignore-scripts)
+bridge="$build/adapted/zyfgood-dsh-feishu-bot-0.9.0-memory.1.tgz"
+test -f "$bridge"
+printf '%s\n' "$bridge"
+cd "$repo"
 ```
 
-重启原服务，确认现有 QQ 通道恢复正常，再清理残留的专用任务。保留记忆库、配置和备份，不要删除 NapCat 或 QQ 插件配置。
+适配命令只写新目录，目标已存在或包名、版本、两个入口不匹配时停止。副本保留原包名和插件 ID，仅供本地使用。它会在 DSH 消息来源中增加会话、发送者和消息标识，注意 DSH 会话日志权限。
+
+确认是上述包、已备份、使用相同 profile 后，在可恢复的维护窗口将原桥接依赖切换到生成的本地包。沿用现有安装方式，使用 DSH 插件管理器时可在上一步的同一终端执行以下命令。
+
+```bash
+dsh plugin --profile web add "file:$bridge"
+dsh --profile web --dump-config | grep -E 'feishu-bot|deepmemory-qq'
+```
+
+检查 profile 中仅有一个飞书桥接实例，来源指向新包，仍保留原应用配置、`mode: agent`、会话策略和环境变量引用。若原插件通过自定义方式加载，应更换原引用，避免重复注册。部署脚本不会自动替换运行中的插件。升级飞书桥接时需重新确认身份字段，别用普通上游包静默覆盖。**本地包生成和运行时实测是两个独立步骤。**
+
+## 运行验收
+
+沿用原服务管理方式重启。若重启会中断当前 DSH 会话，先记录进度并准备备用管理入口。下面的 CLI 命令在记忆仓库目录执行。
+
+1. 执行 `node cli.mjs status`。应仅有一个“QQ 深度记忆 · 日周月总结”任务，`scheduleStatus` 为 `active` 且 `scheduleConfirmed` 是本次启动后的确认时间（UTC）。旧的活动任务会更新整理提示词，已暂停的保持暂停。
+2. 检查 `feishu`。`disabled` 表示无有效私聊 ID，`missing-open-id` 表示缺少合法的本人 Open ID，`configured` 仅表示配置齐全。用本人飞书私聊发送一条无敏感信息的偏好，确认 `verifiedFeishuInputs` 增加。用本人 QQ 私聊测试，观察 `byRole` 中本人和助手计数，另在客户端确认真实送达。
+3. 在飞书说一个新偏好，确认 `node cli.mjs recent 关键词` 能查到。立即用同一人的 QQ 私聊询问，反向再测一次。可用 `node cli.mjs search 关键词` 区分 `recent`、`facts` 和 `reports`。不要把真实聊天原文贴进验收报告。
+4. 用隔离样例验证群聊、子会话、其他账号、缺失或错误身份、重复投递均按预期处理。生产群聊不得检索或展示真实私人内容。没有可用的授权测试环境时注明未实测。
+5. 等自然日结束后检查 `node cli.mjs reports day`、`facts` 和 `history`。日报完成后对应片段退出实时列表。周期内无稳定事实时事实数可能不变。首个自然周和月结束后分别检查 `reports week` 和 `reports month`。提前验证使用临时库，不向生产库注入模拟数据。
+
+## 常见问题与回滚
+
+| 现象 | 检查方法 |
+| --- | --- |
+| 飞书已配置但计数不动 | 依次核对正在加载的包、独立 agent、私聊 ID、Open ID、`p2p` 和 `om_` 消息 ID。仅检查字段存在性与匹配结果，勿粘贴完整日志 |
+| 私聊有采集但无自动提示 | 检查 `realtime`、消息是否已归档、过期或被过滤，确认 DSH 在提示词组装前触发 `agent/inbox/claimed`。同平台消息需主动检索 |
+| QQ 计数不变 | 核对运行账号、`DSH_HOME`、链接路径、本人 QQ 号和消息抬头。先用简单文本排除命令和复杂引用 |
+| `pending` 为空或长时间不变 | 当天没有到期任务属于正常情况。卡在同一批时检查默认模型、额度、整理工具、调度是否暂停及引用校验日志 |
+
+回滚时先暂停调度并停止写入，保留当前数据副本。恢复升级前的版本、配置和桥接依赖，重启后检查原通道与任务。需要恢复数据库时要使用一致的整套备份，先处理备份之后的新记录。若退回只靠白名单授权的旧版本，请先关闭飞书记忆。首次安装要移除本插件可执行 `dsh plugin --profile web remove dsh-deepmemory-qq`，保留数据、QQ 和飞书通道配置。

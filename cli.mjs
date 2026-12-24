@@ -3,24 +3,35 @@ import {join} from 'node:path'
 import {directory,configAt} from './lib/host.js'
 import {MemoryStore} from './lib/store.js'
 import {Archive} from './lib/periods.js'
-const [cmd,arg]=process.argv.slice(2)
+import {adaptFeishu} from './lib/feishu-adapter.js'
+const [cmd,arg,chatId,sender,...rest]=process.argv.slice(2)
 const dir=directory()
 if(cmd==='init'){
-  if(!/^\d{5,20}$/.test(arg||'')) throw Error('用法 node cli.mjs init 本人QQ号')
+  if(!/^\d{5,20}$/.test(arg||'') || rest.length || (chatId!==undefined &&
+      (!/^oc_[A-Za-z0-9]+$/.test(chatId) || !/^ou_[A-Za-z0-9_-]{1,128}$/.test(sender||'')))){
+    throw Error('用法 node cli.mjs init 本人QQ号 [飞书私聊ID 本人OpenID]')
+  }
   mkdirSync(dir,{recursive:true,mode:0o700})
-  writeFileSync(join(dir,'config.json'),JSON.stringify({ownerQQ:arg,zone:'Asia/Shanghai',time:'02:00'},null,2)+'\n',{flag:'wx',mode:0o600})
+  const config={ownerQQ:arg,ownerFeishuChats:chatId?[chatId]:[],ownerFeishuOpenId:sender||'',realtime:true,zone:'Asia/Shanghai',time:'02:00'}
+  writeFileSync(join(dir,'config.json'),JSON.stringify(config,null,2)+'\n',{flag:'wx',mode:0o600})
   console.log('配置已创建',dir)
-}else if(['status','facts','reports','history','search'].includes(cmd)){
-  const {owner,zone,time}=configAt(dir)
+}else if(cmd==='adapt-feishu'){
+  console.log('已生成飞书桥接插件副本',adaptFeishu(arg,chatId))
+}else if(['status','facts','reports','history','search','recent'].includes(cmd)){
+  const options=configAt(dir)
+  const {owner,zone,time,ownerFeishuChats,ownerFeishuOpenId,realtime}=options
   const path=join(dir,'memory.db')
   if(!existsSync(path)) throw Error('尚无记忆库，请检查插件是否已加载以及 DSH_HOME 路径')
   const s=new MemoryStore(path)
   try{
-    const a=new Archive(s,owner,zone)
+    const a=new Archive(s,owner,zone,options)
     const rows=sql=>s.db.prepare(sql).all()
     if(cmd==='status'){
       const job=a.next()
-      console.log({dir,zone,time,stats:s.stats(),scheduleStatus:s.meta("scheduleStatus"),scheduleConfirmed:s.meta('scheduleConfirmed')?new Date(Number(s.meta('scheduleConfirmed'))).toISOString():null,byRole:rows('SELECT role,count(*) AS n FROM episodes GROUP BY role'),
+      const feishu=ownerFeishuChats.length===0?'disabled':ownerFeishuOpenId?'configured':'missing-open-id'
+      console.log({dir,zone,time,realtime,feishu,stats:s.stats(),
+        verifiedFeishuInputs:s.db.prepare("SELECT count(*) n FROM qq_log WHERE source LIKE 'feishu:%'").get().n,
+        scheduleStatus:s.meta("scheduleStatus"),scheduleConfirmed:s.meta('scheduleConfirmed')?new Date(Number(s.meta('scheduleConfirmed'))).toISOString():null,byRole:rows('SELECT role,count(*) AS n FROM episodes GROUP BY role'),
         reports:rows('SELECT kind,count(*) AS n FROM reports GROUP BY kind'),
         pending:job?{kind:job.kind,start:job.start,part:job.part}:null})
     }
@@ -30,7 +41,9 @@ if(cmd==='init'){
     }
     if(cmd==='history')console.log(JSON.stringify(rows('SELECT * FROM revisions ORDER BY seq DESC'),null,2))
     if(cmd==='search')console.log(JSON.stringify(a.recall(arg),null,2))
+    if(cmd==='recent')console.log(JSON.stringify(a.recent(arg),null,2))
   }finally{s.close()}
 }else{
-  console.log('node cli.mjs init <本人QQ号> | status | facts | reports [day/week/month/日期前缀] | history | search <关键词>')
+  console.log('node cli.mjs init <本人QQ号> [飞书私聊ID 本人OpenID] | adapt-feishu <原目录> <新目录> | status | recent [关键词] | facts | reports [day/week/month/日期前缀] | history | search <关键词>')
+  if(cmd && cmd!=='--help') process.exitCode=1
 }

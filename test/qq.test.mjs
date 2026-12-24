@@ -7,13 +7,20 @@ import {MemoryStore} from '../lib/store.js'
 import {Archive,periods,localDate} from '../lib/periods.js'
 import {recorder,parse} from '../lib/qq.js'
 import {apply,preset} from '../lib/host.js'
-import {ensureTask} from '../lib/task.js'
+import {ensureTask,TASK_TITLE} from '../lib/task.js'
 
+delete process.env.DSH_MEMORY_OWNER_QQ
 const owner='123456',other='999999'
 const dm={id:'onebot-private-'+owner+'-abc'},group={id:'onebot-group-99444'}
 const raw=(id=owner,mid=1)=>'[14:23] <user_message qq="'+id+'" nickname="我" mid="'+mid+'">\n我喝茶\n</user_message>'
 const plain=(id=owner)=>'12:12 小王（QQ '+id+'，成员）在群里@了你，这条编号 3：\n　　我喝咖啡'
 const user=(text,kind='plugin:dsh-onebot')=>({type:'user/message',data:{source:{kind},content:[{type:'text',text}]}})
+const feishuConfig={ownerFeishuChats:['oc_owner'],ownerFeishuOpenId:'ou_owner'}
+function feishu(text,fields={}){
+  const e=user(text,'user')
+  e.data.source.feishu={chatType:'p2p',chatId:'oc_owner',senderId:'ou_owner',messageId:'om_1',...fields}
+  return e
+}
 const answer={type:'assistant/message',data:{message:{content:[{type:'text',text:'知道了'}]}}}
 const create=()=>new Archive(new MemoryStore(':memory:'),owner)
 const ts=day=>Date.parse(day+'T03:00Z')
@@ -52,15 +59,120 @@ test('DSH metadata user messages do not break reply pairing',()=>{
   assert.deepEqual(a.db.prepare('SELECT text FROM episodes ORDER BY rowid').all().map(x=>x.text),['我喝茶','知道了','我喝茶'])
 })
 test('Feishu owner chat records but other chats stay excluded',()=>{
-  const a=create(),r=recorder(a,owner,{feishuChats:['oc_owner']})
+  const a=create(),r=recorder(a,owner,feishuConfig)
   const fs={id:'feishu-oc_owner-2fad5220'}
-  r(fs,user('我在飞书说喜欢喝茶','user'))
+  r(fs,feishu('我在飞书说喜欢喝茶'))
   for(const kind of ['time-context','runtime-context','agent-instructions']) r(fs,user('meta',kind))
   r(fs,answer)
-  r({id:'feishu-oc_other-2fad5220'},user('别人说的话','user'))
+  r({id:'feishu-oc_other-2fad5220'},feishu('别人说的话',{chatId:'oc_other',messageId:'om_2'}))
   r({id:'feishu-oc_other-2fad5220'},answer)
-  r(fs,user('/new','user'))
+  r(fs,feishu('/new',{messageId:'om_3'}))
   assert.deepEqual(a.db.prepare('SELECT text FROM episodes ORDER BY rowid').all().map(x=>x.text),['我在飞书说喜欢喝茶','知道了'])
+})
+test('Feishu rejects missing identity, groups and mismatched metadata even on a listed chat',()=>{
+  const a=create(),r=recorder(a,owner,feishuConfig)
+  const fs={id:'feishu-oc_owner-2fad5220'}
+  r(fs,user('plain Web input ou_owner p2p','user'))
+  for(const fields of [{chatType:'group'},{chatId:'oc_other'},{senderId:'ou_other'},
+    {senderId:undefined},{chatType:undefined},{messageId:undefined},{messageId:''}]){
+    r(fs,feishu('wrong',fields))
+    r(fs,answer)
+  }
+  recorder(a,owner,{ownerFeishuChats:['oc_owner']})(fs,feishu('missing configured sender'))
+  r({...fs,header:{parentSession:'x'}},feishu('child'))
+  assert.equal(a.store.stats().episodes,0)
+})
+test('Feishu message ID survives session rotation and reload, without merging identical new messages',()=>{
+  const a=create(),config=feishuConfig
+  const fs={id:'feishu-oc_owner-aaa'},rotated={id:'feishu-oc_owner-bbb'}
+  const r=recorder(a,owner,config)
+  r(fs,feishu('同一句'));r(fs,answer)
+  const again=recorder(new Archive(a.store,owner),owner,config)
+  again(rotated,feishu('同一句'));again(rotated,answer)
+  again(rotated,feishu('同一句',{messageId:'om_2'}));again(rotated,answer)
+  assert.deepEqual(a.db.prepare('SELECT text FROM episodes ORDER BY rowid').all().map(x=>x.text),['同一句','知道了','同一句','知道了'])
+})
+test('a rejected Feishu input cancels the previous reply link',()=>{
+  const a=create(),r=recorder(a,owner,feishuConfig)
+  const fs={id:'feishu-oc_owner-abc'}
+  r(fs,feishu('本人'))
+  r(fs,feishu('另一人',{senderId:'ou_other',messageId:'om_2'}))
+  r(fs,answer)
+  assert.deepEqual(a.db.prepare('SELECT text FROM episodes').all().map(x=>x.text),['本人'])
+})
+test('redelivery before the first response keeps the link and duplicate DSH assistant IDs are ignored',()=>{
+  const a=create(),r=recorder(a,owner,feishuConfig)
+  const fs={id:'feishu-oc_owner-abc'}
+  const reply={type:'assistant/message',data:{message:{...answer.data.message,id:'dsh-message-1'}}}
+  r(fs,feishu('周末看电影'))
+  r(fs,feishu('周末看电影'))
+  r(fs,reply)
+  r(fs,reply)
+  const rows=a.db.prepare('SELECT e.text,q.id,q.reply_to FROM episodes e JOIN qq_log q ON e.id=q.id ORDER BY e.rowid').all()
+  assert.deepEqual(rows.map(x=>x.text),['周末看电影','知道了'])
+  assert.equal(rows[1].reply_to,rows[0].id)
+})
+test('a different QQ target cannot receive a private grant through mixed-case session names',()=>{
+  const a=create(),r=recorder(a,owner)
+  r({id:'onebot-PRIVATE-999999'},user(raw()))
+  assert.equal(a.store.stats().episodes,0)
+})
+test('dates remain usable but labelled credentials and standalone verification codes stay out of recent',()=>{
+  const a=create(),r=recorder(a,owner,feishuConfig)
+  const fs={id:'feishu-oc_owner-abc'}
+  for(const [i,text] of ['2026 年要学吉他','432198','密码 123','token: abc','API key: abc'].entries()){
+    r(fs,feishu(text,{messageId:'om_'+i}),at)
+  }
+  assert.deepEqual(a.recent('',at).map(x=>x.text),['2026 年要学吉他'])
+})
+test('live recall is immediate, private, timestamped, searchable and separate from durable facts',()=>{
+  const a=create(),r=recorder(a,owner,feishuConfig),fs={id:'feishu-oc_owner-aaa'}
+  const t=ts('2026-12-22')
+  r(fs,feishu('刚买了蓝色笔记本'),t)
+  r(fs,answer,t+1)
+  r(group,user(plain()),t+2)
+  r(dm,user(raw()),t+3)
+  r(dm,user(raw(owner,2).replace('我喝茶','验证码是 123456')),t+4)
+  r(fs,feishu('api_key = private',{messageId:'om_2'}),t+5)
+  a.append(fs.id,'user','旧版未验证',null,null,t+6)
+  const result=new Archive(a.store,owner).recall('',t+7)
+  assert.deepEqual(result.facts,[])
+  assert.deepEqual(result.reports,[])
+  assert.deepEqual(result.recent,[
+    {channel:'qq',at:t+3,text:'我喝茶'},
+    {channel:'feishu',at:t,text:'刚买了蓝色笔记本'}
+  ])
+  assert.deepEqual(a.recall('笔记本',t+7).recent,[result.recent[1]])
+  assert.deepEqual(a.recall('咖啡',t+7).recent,[])
+  assert.deepEqual(a.recall('',t+49*3600000).recent,[])
+})
+test('recent private input crosses midnight, then retires atomically on the final daily report',()=>{
+  const a=create(),r=recorder(a,owner,feishuConfig)
+  const t=Date.parse('2026-12-22T15:59:00Z'),later=t+120000
+  r(dm,user(raw()),t)
+  r({id:'feishu-oc_owner-aaa'},feishu('新一天'),later)
+  const job=a.next(later)
+  const changes=[{subject:'饮品',value:'茶',quote:'我喝茶',day:'2026-12-22'}]
+  assert.throws(()=>a.commit({digest:job.digest,summary:'茶',changes:[{...changes[0],quote:'虚构'}]},later),/引用/)
+  assert.equal(a.recall('',later).recent?.length,2)
+  a.commit({digest:job.digest,summary:'我喝茶',changes},later)
+  const result=a.recall('',later)
+  assert.equal(result.facts[0].text,'茶')
+  assert.deepEqual(result.recent.map(x=>x.text),['新一天'])
+})
+test('recent context is bounded and can be turned off without disabling daily collection',()=>{
+  const a=create(),r=recorder(a,owner,feishuConfig),fs={id:'feishu-oc_owner-aaa'}
+  for(let i=0;i<12;i++)r(fs,feishu(i+'文'.repeat(500)+'末尾',{messageId:'om_'+i}),at+i)
+  const result=a.recall('',at+12)
+  assert.equal(result.recent?.length,8)
+  assert.ok(result.recent[0].text.startsWith('11文'))
+  assert.ok(result.recent.every(x=>x.text.length<=240))
+  assert.ok(a.recall('末尾',at+12).recent[0].text.includes('末尾'))
+  const off=new Archive(a.store,owner,'Asia/Shanghai',{realtime:false})
+  assert.deepEqual(off.recall('',at+12).recent,[])
+  recorder(off,owner)(dm,user(raw()),at+13)
+  assert.equal(off.store.stats().episodes,13)
+  assert.deepEqual(a.recall('喝茶',at+14).recent,[])
 })
 test('tag, plain, goal, uncertain envelopes',()=>{
   assert.equal(parse('【当前目标】学习\n'+raw()).sender,owner)
@@ -111,6 +223,21 @@ test('500+ messages and long inputs, no silent truncation, resumable reduction',
   assert.equal(chars,a.db.prepare('SELECT sum(length(text)) AS n FROM episodes').get().n)
   assert.equal(a.store.stats().diary,1)
 })
+test('an old active task is updated once in place, and a paused task stays paused',async()=>{
+  const task={id:'before',title:TASK_TITLE,prompt:'QQ-Memory-v1',time:'02:00:00',kind:'daily',timeZone:'Asia/Shanghai',active:false}
+  const changes=[]
+  const schedule={catalog:async()=>[task],edit:async({id,patch})=>{
+    changes.push(id)
+    return Object.assign(task,patch)
+  }}
+  const options={agentPreset:preset,cwd:'writer'}
+  await ensureTask(schedule,options)
+  assert.equal(changes.length,0)
+  task.active=true
+  await ensureTask(schedule,options)
+  await ensureTask(schedule,options)
+  assert.deepEqual(changes,['before'])
+})
 test('DSH mock: schedule, scoped writer, chat isolation, private lookup and reload',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'dsh-qq-test-'))
   const listeners={},tools={},teardown=[],tasks=[]
@@ -123,13 +250,15 @@ test('DSH mock: schedule, scoped writer, chat isolation, private lookup and relo
     schedule,get:k=>k==='tools'?ctx.tools:undefined,
     systemPrompt:{getSectionOrder:()=>10,section:s=>{ctx.prompt=s;return ()=>{}}}}
   try{
-    writeFileSync(join(dir,'config.json'),JSON.stringify({ownerQQ:owner,ownerFeishuChats:['oc_owner']}))
+    writeFileSync(join(dir,'config.json'),JSON.stringify({ownerQQ:owner,...feishuConfig}))
     const {memory}=apply(ctx,{dataDir:dir})
     await new Promise(resolve=>setImmediate(resolve))
     assert.equal(tasks.length,1);assert.equal(memory.store.meta('scheduleStatus'),'active')
     assert.equal(tasks[0].target.create.agentPreset,preset)
     await ensureTask(schedule,{cwd:join(dir,'writer'),agentPreset:preset})
     assert.equal(tasks.length,1);assert.equal(memory.store.meta('scheduleStatus'),'active')
+    const claim=(session,event)=>listeners['agent/inbox/claimed']({agent:{session},message:event.data,turn:1})
+    claim(dm,user(raw()))
     listeners['session/event'](dm,user(raw()))
     const day='2025-03-01'
     memory.append(dm.id,'user','我喝茶',null,null,ts(day))
@@ -147,13 +276,42 @@ test('DSH mock: schedule, scoped writer, chat isolation, private lookup and relo
     // A new private session for the same owner reads the same global memory;
     // a Web/other session still cannot read it.
     const dm2={id:'onebot-private-'+owner+'-new'}
+    claim(dm2,user(raw(owner,2)))
     assert.ok(ctx.prompt.text({agent:dm2}).includes('饮品'))
     assert.equal((await call('qq_memory_recall',{},dm2)).facts.length,1)
     // Feishu owner chat shares the long-term memory; other Feishu chats stay private.
     const fmd={id:'feishu-oc_owner-2fad5220'}
-    listeners['session/event'](fmd,user('我在飞书说也喜欢喝茶','user'))
+    assert.equal(ctx.prompt.text({agent:fmd}),'')
+    assert.ok((await call('qq_memory_recall',{},fmd)).blocked)
+    const fsMessage=feishu('我在飞书说也喜欢喝茶')
+    claim(fmd,fsMessage)
     assert.ok(ctx.prompt.text({agent:fmd}).includes('饮品'))
+    assert.ok(ctx.prompt.text({agent:fmd}).includes('我喝茶'))
+    listeners['session/event'](fmd,fsMessage)
+    assert.ok(ctx.prompt.text({agent:dm2}).includes('我在飞书说也喜欢喝茶'))
+    assert.ok(!ctx.prompt.text({agent:fmd}).includes('我在飞书说也喜欢喝茶'))
+    const live=await call('qq_memory_recall',{query:'飞书'},dm2)
+    assert.deepEqual(live.recent.map(x=>x.text),['我在飞书说也喜欢喝茶'])
     assert.equal((await call('qq_memory_recall',{},fmd)).facts.length,1)
+    for(const session of [dm,fmd]){
+      const child={...session,header:{parentSession:'parent'}}
+      claim(child,session===dm?user(raw()):fsMessage)
+      assert.equal(ctx.prompt.text({agent:{session:child}}),'')
+      assert.equal(ctx.prompt.text({scope:child}),'')
+      assert.ok((await call('qq_memory_recall',{},{session:child})).blocked)
+      assert.ok((await call('qq_memory_recall',{},child)).blocked)
+      assert.ok(ctx.prompt.text({agent:{session}}).includes('饮品'))
+    }
+    listeners['session/event'](fmd,{type:'turn/end'})
+    assert.equal(ctx.prompt.text({agent:fmd}),'')
+    assert.ok((await call('qq_memory_recall',{},fmd)).blocked)
+    for(const bad of [feishu('群消息',{chatType:'group'}),feishu('他人',{senderId:'ou_other'}),user('Web','user')]){
+      listeners['session/event'](fmd,{type:'turn/start'})
+      claim(fmd,bad)
+      assert.equal(ctx.prompt.text({agent:fmd}),'')
+      listeners['session/event'](fmd,bad)
+      assert.ok((await call('qq_memory_recall',{},fmd)).blocked)
+    }
     const fmdOther={id:'feishu-oc_other-2fad5220'}
     assert.equal(ctx.prompt.text({agent:fmdOther}),'')
     assert.ok((await call('qq_memory_recall',{},fmdOther)).blocked)
