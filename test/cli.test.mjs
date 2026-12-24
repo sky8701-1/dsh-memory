@@ -40,13 +40,17 @@ test('CLI status reports integration readiness without personal identifiers or r
   try{
     const a=new Archive(store,'123456')
     a.append('onebot-private-123456','user','明天学吉他','private:123456:1',null,Date.now(),'qq')
+    store.saveFact({subject:'乐器',text:'吉他'})
+    store.db.exec("UPDATE facts SET category='兴趣偏好',pinned=1")
   }finally{store.close()}
   const update={ownerQQ:'123456',ownerFeishuChats:['oc_hidden']}
   writeFileSync(config,JSON.stringify(update))
   const status=cli('status')
   assert.equal(status.status,0)
   assert.match(status.stdout,/missing-open-id/)
-  assert.doesNotMatch(status.stdout,/oc_hidden|明天学吉他/)
+  assert.match(status.stdout,/recordGroups: true/)
+  assert.doesNotMatch(status.stdout,/oc_hidden|吉他/)
+  assert.deepEqual(JSON.parse(cli('facts').stdout),[{subject:'乐器',text:'吉他',category:'兴趣偏好',pinned:true}])
   assert.equal(JSON.parse(cli('recent').stdout)[0].text,'明天学吉他')
   assert.equal(JSON.parse(cli('search','吉他').stdout).recent.length,1)
   writeFileSync(config,JSON.stringify({...update,ownerFeishuOpenId:'ou_hidden',realtime:false}))

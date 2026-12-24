@@ -6,9 +6,10 @@
 
 1. 确认运行账号、`DSH_HOME`、profile、服务重启方式、记忆插件实际链接目录和两个桥接插件的包名、版本、安装来源。记录 `git rev-parse HEAD` 和 `git status --short`。保留未提交的服务器改动，不要用强制重置覆盖。
 2. 备份 profile、桥接包及配置，确保能恢复原安装来源。停写后复制整个 `deepmemory-qq/`，包括存在的 `memory.db-wal` 和 `memory.db-shm`。限制备份访问权限。
-3. 在干净的原仓库执行 `git pull --ff-only`。检查 `package.json` 版本为 `0.3.0`，执行 `npm test`。如果上游有更新，确认要部署的具体提交。已使用 `link:` 的安装保留原路径。
+3. 在干净的原仓库获取 `v0.4.0`。使用 main 跟踪部署时可执行 `git pull --ff-only`，再核对 `git rev-parse HEAD` 与 `git rev-parse v0.4.0^{commit}` 是否一致。检查 `package.json` 版本为 `0.4.0`，执行 `npm test`。如果上游有更新，确认要部署的具体提交。已使用 `link:` 的安装保留原路径。
 4. 确认 Node.js ≥ 22.19、SQLite、FTS5、默认模型、`tools`、`systemPrompt`、`agentPresets`、`schedule` 和 `sessionController` 可用。可选的[离线集成检查](development.md#运行测试)会验证当前 DSH 的输入事件、提示词和工具。
-5. 保留原 `ownerQQ` 和时区。0.3.0 首次打开数据库时会增加实时索引，已有原话、事实、报告及历史不会被重新分类。若怀疑旧白名单配错过，先检查旧数据。升级不会自动清除旧版本采集的内容。
+5. 保留原 `ownerQQ` 和时区。0.4.0 首次打开旧数据库会添加分类、置顶、修订来源和删除记录等字段或表。已有事实默认未分类、未置顶。更早版本缺少的实时索引也会创建，历史原话不会加入实时列表。升级不会自动清除旧版本采集的内容。
+6. 要使用[管理面板](panel.md)，请确认所用 DSH Web 支持客户端插件、侧栏和主页面插槽以及所有者连接路由。已在 DSH `0.2.2-rc.5` 上验证。限制 Web 管理入口和登录令牌的访问，确保只有可信所有者能查看明文。无需新开端口。没有 Web 时仍可使用原有 CLI。
 
 ## 配置
 
@@ -20,6 +21,7 @@
   "ownerFeishuChats": ["oc_example"],
   "ownerFeishuOpenId": "ou_example",
   "realtime": true,
+  "recordGroups": true,
   "zone": "Asia/Shanghai",
   "time": "02:00"
 }
@@ -31,9 +33,10 @@
 | `ownerFeishuChats` | 本人与飞书机器人的单聊 `chat_id` 数组，空数组关闭飞书。勿填写群 ID、完整 DSH 会话 ID 或用户 ID |
 | `ownerFeishuOpenId` | 本人在该飞书应用下的 `open_id`，以 `ou_` 开头。所有列出的私聊均须匹配此账号 |
 | `realtime` | 布尔值，省略默认开启。`false` 停止新增和读取实时片段，保留原始采集、周期总结、已归档事实及报告 |
+| `recordGroups` | 布尔值，省略默认开启。`false` 停止收录之后的 QQ 群聊本人互动，保留旧数据 |
 | `zone`、`time` | 默认北京时间每天 02:00，使用 `HH:mm`。按插件收到消息的时间归档 |
 
-配置变更后重启原服务。事先确认 Open ID 来自当前应用的可信私聊事件，可对照[飞书接收消息事件](https://open.feishu.cn/document/server-docs/im-v1/message/events/receive)中的 `sender.sender_id.open_id`、`message.chat_id` 和 `message.chat_type`。不要从用户昵称、聊天正文或群聊推测身份。不要把真实配置提交到 Git。
+直接编辑配置文件后重启原服务。通过面板保存时，采集和共享设置立即生效，活动任务会尝试同步整理时间。事先确认 Open ID 来自当前应用的可信私聊事件，可对照[飞书接收消息事件](https://open.feishu.cn/document/server-docs/im-v1/message/events/receive)中的 `sender.sender_id.open_id`、`message.chat_id` 和 `message.chat_type`。不要从用户昵称、聊天正文或群聊推测身份。不要把真实配置提交到 Git。
 
 ## 飞书适配
 
@@ -81,11 +84,13 @@ dsh --profile web --dump-config | grep -E 'feishu-bot|deepmemory-qq'
 3. 在飞书说一个新偏好，确认 `node cli.mjs recent 关键词` 能查到。立即用同一人的 QQ 私聊询问，反向再测一次。可用 `node cli.mjs search 关键词` 区分 `recent`、`facts` 和 `reports`。不要把真实聊天原文贴进验收报告。
 4. 用隔离样例验证群聊、子会话、其他账号、缺失或错误身份、重复投递均按预期处理。生产群聊不得检索或展示真实私人内容。没有可用的授权测试环境时注明未实测。
 5. 等自然日结束后检查 `node cli.mjs reports day`、`facts` 和 `history`。日报完成后对应片段退出实时列表。周期内无稳定事实时事实数可能不变。首个自然周和月结束后分别检查 `reports week` 和 `reports month`。提前验证使用临时库，不向生产库注入模拟数据。
+6. 刷新 DSH Web，从侧栏打开「记忆管理」。核对计数、最近采集时间、报告与任务状态，检查日历和筛选。对真实数据仅做只读验收。编辑、删除、备份恢复等写入流程可在隔离实例用[浏览器测试](development.md#运行测试)验证。
 
 ## 常见问题与回滚
 
 | 现象 | 检查方法 |
 | --- | --- |
+| 没有「记忆管理」或无法加载 | 检查 Web 使用的 profile 和插件链接，确认已重启并刷新前端，核对 DSH 版本、所有者登录状态及反向代理是否保留同源认证和 `/api/deepmemory-qq/panel` 路由。不要绕过 DSH 认证 |
 | 飞书已配置但计数不动 | 依次核对正在加载的包、独立 agent、私聊 ID、Open ID、`p2p` 和 `om_` 消息 ID。仅检查字段存在性与匹配结果，勿粘贴完整日志 |
 | 私聊有采集但无自动提示 | 检查 `realtime`、消息是否已归档、过期或被过滤，确认 DSH 在提示词组装前触发 `agent/inbox/claimed`。同平台消息需主动检索 |
 | QQ 计数不变 | 核对运行账号、`DSH_HOME`、链接路径、本人 QQ 号和消息抬头。先用简单文本排除命令和复杂引用 |
