@@ -1,12 +1,14 @@
 # 服务器部署、升级与验收
 
+[返回知识库](README.md) · [服务器升级提示词](deploy-prompt.md) · [配置](#配置) · [故障排查](troubleshooting.md)
+
 以下命令使用 Linux / Bash，以 `web` 为示例 profile。请用运行 DSH 的系统账号执行。容器里的链接路径和数据目录都要持久化。首次安装可从 [README](../README.md#快速安装) 开始，升级已有实例请先完成下面的检查。
 
 ## 升级前检查
 
 1. 确认运行账号、`DSH_HOME`、profile、服务重启方式、记忆插件实际链接目录和两个桥接插件的包名、版本、安装来源。记录 `git rev-parse HEAD` 和 `git status --short`。保留未提交的服务器改动，不要用强制重置覆盖。
 2. 备份 profile、桥接包及配置，确保能恢复原安装来源。停写后复制整个 `deepmemory-qq/`，包括存在的 `memory.db-wal` 和 `memory.db-shm`。限制备份访问权限。
-3. 在干净的原仓库获取 `v0.4.0`。使用 main 跟踪部署时可执行 `git pull --ff-only`，再核对 `git rev-parse HEAD` 与 `git rev-parse v0.4.0^{commit}` 是否一致。检查 `package.json` 版本为 `0.4.0`，执行 `npm test`。如果上游有更新，确认要部署的具体提交。已使用 `link:` 的安装保留原路径。
+3. 在干净的原仓库核对部署来源。固定发布版时，确认 `git rev-parse HEAD` 与 `git rev-parse v0.4.0^{commit}` 一致。跟踪 main 时可执行 `git pull --ff-only`，再用 `git log --oneline v0.4.0..HEAD` 检查发布后的改动。以实际提交号记录部署版本。检查 `package.json`，执行 `npm test`。已使用 `link:` 的安装保留原路径。
 4. 确认 Node.js ≥ 22.19、SQLite、FTS5、默认模型、`tools`、`systemPrompt`、`agentPresets`、`schedule` 和 `sessionController` 可用。可选的[离线集成检查](development.md#运行测试)会验证当前 DSH 的输入事件、提示词和工具。
 5. 保留原 `ownerQQ` 和时区。0.4.0 首次打开旧数据库会添加分类、置顶、修订来源和删除记录等字段或表。已有事实默认未分类、未置顶。更早版本缺少的实时索引也会创建，历史原话不会加入实时列表。升级不会自动清除旧版本采集的内容。
 6. 要使用[管理面板](panel.md)，请确认所用 DSH Web 支持客户端插件、侧栏和主页面插槽以及所有者连接路由。已在 DSH `0.2.2-rc.5` 上验证。限制 Web 管理入口和登录令牌的访问，确保只有可信所有者能查看明文。无需新开端口。没有 Web 时仍可使用原有 CLI。
@@ -88,12 +90,6 @@ dsh --profile web --dump-config | grep -E 'feishu-bot|deepmemory-qq'
 
 ## 常见问题与回滚
 
-| 现象 | 检查方法 |
-| --- | --- |
-| 没有「记忆管理」或无法加载 | 检查 Web 使用的 profile 和插件链接，确认已重启并刷新前端，核对 DSH 版本、所有者登录状态及反向代理是否保留同源认证和 `/api/deepmemory-qq/panel` 路由。不要绕过 DSH 认证 |
-| 飞书已配置但计数不动 | 依次核对正在加载的包、独立 agent、私聊 ID、Open ID、`p2p` 和 `om_` 消息 ID。仅检查字段存在性与匹配结果，勿粘贴完整日志 |
-| 私聊有采集但无自动提示 | 检查 `realtime`、消息是否已归档、过期或被过滤，确认 DSH 在提示词组装前触发 `agent/inbox/claimed`。同平台消息需主动检索 |
-| QQ 计数不变 | 核对运行账号、`DSH_HOME`、链接路径、本人 QQ 号和消息抬头。先用简单文本排除命令和复杂引用 |
-| `pending` 为空或长时间不变 | 当天没有到期任务属于正常情况。卡在同一批时检查默认模型、额度、整理工具、调度是否暂停及引用校验日志 |
+出现采集、召回、报告或面板问题，请先按[故障排查](troubleshooting.md)核对计数和状态。仅需撤销记忆修改时可用[数据库快照](panel.md#备份与恢复)。下面的操作用于退回旧版服务。
 
 回滚时先暂停调度并停止写入，保留当前数据副本。恢复升级前的版本、配置和桥接依赖，重启后检查原通道与任务。需要恢复数据库时要使用一致的整套备份，先处理备份之后的新记录。若退回只靠白名单授权的旧版本，请先关闭飞书记忆。首次安装要移除本插件可执行 `dsh plugin --profile web remove dsh-deepmemory-qq`，保留数据、QQ 和飞书通道配置。

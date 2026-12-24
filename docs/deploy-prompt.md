@@ -1,9 +1,11 @@
 # 发给服务器 DSH 的升级提示词
 
+[返回知识库](README.md) · [部署指南](deployment.md) · [故障排查](troubleshooting.md)
+
 建议通过有服务器管理权限的独立会话发送。已有部署可复用经核实的身份配置，缺失的身份信息通过私密渠道确认。无需在提示词中附带任何口令、令牌或真实对话。
 
 ```text
-请在当前服务器升级并验收 dsh-memory v0.4.0，仓库 https://github.com/sky8701-1/dsh-memory.git。先读 README.md、docs/deployment.md、docs/panel.md 和 docs/development.md。保留现有 NapCat、dsh-onebot-qq、飞书应用、模型、记忆库和其他插件配置，不额外启动机器人实例。
+请在当前服务器升级并验收 dsh-memory v0.4.0，仓库 https://github.com/sky8701-1/dsh-memory.git。先读项目知识库 docs/README.md、docs/deployment.md、docs/panel.md 和 docs/development.md。保留现有 NapCat、dsh-onebot-qq、飞书应用、模型、记忆库和其他插件配置，不额外启动机器人实例。
 
 1. 先核对服务账号、DSH_HOME、profile、服务重启方式、版本、实际加载路径、两个桥接插件的准确名称和版本。记录原提交与工作区状态。保留本地定制，备份 profile、桥接依赖和停写后的一致数据库副本。若重启会中断当前会话，预先保存进度与可恢复的操作路径。不展示任何密钥、私人原文或真实账号。
 

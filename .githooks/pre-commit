@@ -1,0 +1,30 @@
+#!/bin/sh
+# Git invokes this at the worktree root with the index for this commit.
+# No Node installation, network access, working-tree writes or automatic staging.
+set -eu
+
+if git diff --cached --quiet --no-renames -- . \
+    ':(exclude)*.md' ':(exclude)LICENSE' ':(exclude).gitignore' ':(exclude).gitattributes' \
+    ':(exclude)docs/*.png' ':(exclude)docs/*.jpg' ':(exclude)docs/*.webp' ':(exclude)docs/*.svg'
+then
+    exit 0
+else
+    status=$?
+    [ "$status" -eq 1 ] || exit "$status"
+fi
+
+# A real diff hunk is required. A rename, mode change, deleted page, or
+# whitespace-only edit does not describe a change in project knowledge.
+patch=$(git diff --cached --no-color --no-ext-diff --no-textconv --find-renames \
+    --diff-filter=AMR --ignore-all-space --ignore-blank-lines --unified=0 \
+    -- ':(glob)docs/**/*.md')
+if printf '%s\n' "$patch" | grep -q '^@@ '; then
+    exit 0
+fi
+
+cat >&2 <<'EOF'
+本次代码提交缺少知识库更新。
+请从 docs/README.md 找到对应主题，补充行为、设计依据、排障经验或验证方法。
+用 git add 暂存相关知识页，并用 git diff --cached -- docs 核对后再提交。
+EOF
+exit 1

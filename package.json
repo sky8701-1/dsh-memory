@@ -8,7 +8,10 @@
   "main":"./lib/host.js",
   "exports":{".":"./lib/host.js","./client":"./lib/client.js","./package.json":"./package.json"},
   "engines":{"node":">=22.19.0"},
-  "scripts":{"test":"node --test test/*.test.mjs"},
+  "scripts":{
+    "test":"node --test test/*.test.mjs",
+    "docs:check":"node --test test/docs.test.mjs"
+  },
   "dsh":{
     "bundle":{"patch":"./cordis.patch.yml"},
     "client":{"platform":"web","inject":["@deepseek-ai/dsh-client-connection","@deepseek-ai/dsh-client-ui-layout","@deepseek-ai/dsh-client-ui-sidebar"]}

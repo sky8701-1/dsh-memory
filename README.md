@@ -2,7 +2,7 @@
 
 为 DeepSeek Harness（DSH）提供 QQ 与飞书共享的个人记忆。你在飞书私聊里说“周末想学吉他”，等消息被采集后，下一轮 QQ 私聊就能用到这条信息。日、周、月总结按计划运行，长期事实保留原话和修订历史。
 
-**[管理面板](docs/panel.md) · [部署与升级](docs/deployment.md) · [发给服务器 DSH 的提示词](docs/deploy-prompt.md) · [开发与测试](docs/development.md) · [版本记录](CHANGELOG.md)**
+**[项目知识库](docs/README.md) · [管理面板](docs/panel.md) · [部署与升级](docs/deployment.md) · [服务器升级提示词](docs/deploy-prompt.md) · [故障排查](docs/troubleshooting.md) · [版本记录](CHANGELOG.md)**
 
 ## 在 DSH Web 管理记忆
 
@@ -81,6 +81,10 @@ node cli.mjs reports day      # day、week、month 或报告起始日期前缀
 - 双端必须连接同一 DSH 记忆实例。当前使用 SQLite 关键词匹配，尚未接入向量检索。
 - 模型可能看到明文历史资料。使用远程模型时，注入和整理素材会发给该提供方。限制对服务器、会话历史、备份及其他工具的访问。不要把私人会话绑定到公共频道。
 - 模型生成回复不代表平台已送达。多人插话、复杂引用和媒体内容仍可能漏记或误配。事实的含义和主题归并取决于模型。
+
+## 参与开发
+
+从[项目知识库](docs/README.md)查找记忆机制、代码入口和验收方法。开发副本首次使用时按[提交前维护](docs/development.md#提交前维护)启用本地检查。每次提交代码前同步更新相关知识页，和代码一起提交。
 
 ## 上游与许可
 
